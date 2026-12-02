@@ -1,0 +1,64 @@
+---
+- name: Копирование лимитов ресурсов (limits.d) для пользователя opensearch
+  ansible.builtin.copy:
+    src: opensearch-limits.conf
+    dest: /etc/security/limits.d/opensearch.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart opensearch
+
+- name: Создание директорий данных и логов OpenSearch
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: opensearch
+    group: opensearch
+    mode: "0750"
+  loop:
+    - "{{ opensearch_data_dir }}"
+    - "{{ opensearch_logs_dir }}"
+
+- name: Генерация основного конфигурационного файла opensearch.yml
+  ansible.builtin.template:
+    src: opensearch.yml.j2
+    dest: /etc/opensearch/opensearch.yml
+    owner: opensearch
+    group: opensearch
+    mode: "0640"
+  notify: Restart opensearch
+
+- name: Настройка параметров памяти JVM (jvm.options.d)
+  ansible.builtin.template:
+    src: jvm.options.j2
+    dest: /etc/opensearch/jvm.options.d/heap.options
+    owner: opensearch
+    group: opensearch
+    mode: "0640"
+  notify: Restart opensearch
+
+- name: Генерация конфигурации opensearch_dashboards.yml
+  ansible.builtin.template:
+    src: opensearch_dashboards.yml.j2
+    dest: /etc/opensearch-dashboards/opensearch_dashboards.yml
+    owner: opensearch-dashboards
+    group: opensearch-dashboards
+    mode: "0640"
+  notify: Restart opensearch-dashboards
+
+- name: Принудительный вызов отложенных handlers перед проверкой здоровья
+  ansible.builtin.meta: flush_handlers
+
+- name: Включение автозапуска и запуск службы opensearch
+  ansible.builtin.systemd:
+    name: opensearch
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: Включение автозапуска и запуск службы opensearch-dashboards
+  ansible.builtin.systemd:
+    name: opensearch-dashboards
+    enabled: true
+    state: started
+    daemon_reload: true
