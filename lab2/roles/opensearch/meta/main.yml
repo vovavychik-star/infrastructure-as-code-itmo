@@ -1,0 +1,14 @@
+---
+galaxy_info:
+  author: Student
+  role_name: opensearch
+  namespace: student
+  description: Установка и настройка OpenSearch и OpenSearch Dashboards 3.8 в режиме single-node
+  license: MIT
+  min_ansible_version: "2.14"
+  platforms:
+    - name: Ubuntu
+      versions:
+        - jammy
+        - noble
+dependencies: []

@@ -1,0 +1,44 @@
+---
+opensearch_version: "3.8.0"
+
+opensearch_cluster_name: "single-node-cluster"
+opensearch_node_name: "node-1"
+opensearch_network_host: "0.0.0.0"
+opensearch_http_port: 9200
+opensearch_transport_port: 9300
+
+opensearch_heap_size: "1g"
+
+opensearch_data_dir: "/var/lib/opensearch"
+opensearch_logs_dir: "/var/log/opensearch"
+
+opensearch_security_enabled: true
+opensearch_api_scheme: "{{ 'https' if opensearch_security_enabled else 'http' }}"
+opensearch_api_base_url: "{{ opensearch_api_scheme }}://127.0.0.1:{{ opensearch_http_port }}"
+
+opensearch_admin_user: "admin"
+opensearch_admin_password: "{{ vault_opensearch_admin_password }}"
+
+opensearch_security_users:
+  writer:
+    username: "logs_writer_user"
+    password: "{{ vault_logs_writer_password }}"
+    role: "logs_writer"
+  reader:
+    username: "logs_reader_user"
+    password: "{{ vault_logs_reader_password }}"
+    role: "logs_reader"
+  cluster_admin:
+    username: "cluster_admin_user"
+    password: "{{ vault_cluster_admin_password }}"
+    role: "cluster_admin_custom"
+
+opensearch_logs_data_stream: "logs"
+opensearch_logs_template_name: "logs_template"
+
+opensearch_dashboards_host: "0.0.0.0"
+opensearch_dashboards_port: 5601
+opensearch_dashboards_opensearch_url: "{{ opensearch_api_scheme }}://localhost:{{ opensearch_http_port }}"
+
+opensearch_healthcheck_retries: 25
+opensearch_healthcheck_delay: 5

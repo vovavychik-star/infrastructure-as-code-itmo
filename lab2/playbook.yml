@@ -1,0 +1,9 @@
+---
+- name: Развертывание OpenSearch и OpenSearch Dashboards 3.8
+  hosts: opensearch_nodes
+  become: true
+  roles:
+    - role: opensearch
+      vars:
+        opensearch_version: "3.8.0"
+        opensearch_heap_size: "1g"

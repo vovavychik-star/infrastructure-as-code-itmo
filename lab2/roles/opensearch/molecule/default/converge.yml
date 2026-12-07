@@ -1,0 +1,8 @@
+---
+- name: Converge — применение роли opensearch с настройкой безопасности
+  hosts: all
+  become: true
+  vars_files:
+    - ../../../../group_vars/all/vault.yml
+  roles:
+    - role: opensearch

@@ -1,0 +1,62 @@
+---
+- name: Установка базовых зависимостей для работы с HTTPS-репозиториями
+  ansible.builtin.apt:
+    name:
+      - apt-transport-https
+      - ca-certificates
+      - curl
+      - gnupg
+    state: present
+    update_cache: true
+
+- name: Настройка параметра ядра vm.max_map_count для OpenSearch
+  ansible.posix.sysctl:
+    name: vm.max_map_count
+    value: "{{ opensearch_vm_max_map_count }}"
+    state: present
+    sysctl_set: true
+    reload: true
+
+- name: Создание директории для GPG-ключей APT
+  ansible.builtin.file:
+    path: /etc/apt/keyrings
+    state: directory
+    mode: "0755"
+
+- name: Загрузка и конвертация GPG-ключа OpenSearch
+  ansible.builtin.shell: |
+    curl -fsSL {{ opensearch_gpg_key_url }} | gpg --dearmor --yes -o {{ opensearch_keyring_path }}
+  args:
+    creates: "{{ opensearch_keyring_path }}"
+
+- name: Добавление официального репозитория OpenSearch 3.x
+  ansible.builtin.deb822_repository:
+    name: opensearch-3.x
+    types: deb
+    uris: "{{ opensearch_apt_repo_uri }}"
+    suites: stable
+    components: main
+    signed_by: "{{ opensearch_keyring_path }}"
+    state: present
+
+- name: Добавление официального репозитория OpenSearch Dashboards 3.x
+  ansible.builtin.deb822_repository:
+    name: opensearch-dashboards-3.x
+    types: deb
+    uris: "{{ opensearch_dashboards_apt_repo_uri }}"
+    suites: stable
+    components: main
+    signed_by: "{{ opensearch_keyring_path }}"
+    state: present
+
+- name: Установка OpenSearch {{ opensearch_version }} и OpenSearch Dashboards {{ opensearch_version }}
+  ansible.builtin.apt:
+    name:
+      - "opensearch={{ opensearch_version }}"
+      - "opensearch-dashboards={{ opensearch_version }}"
+    state: present
+    update_cache: true
+  environment:
+    DISABLE_INSTALL_DEMO_CONFIG: "{{ 'true' if not opensearch_security_enabled else 'false' }}"
+    DISABLE_SECURITY_PLUGIN: "{{ 'true' if not opensearch_security_enabled else 'false' }}"
+  notify: Reload systemd

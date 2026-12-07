@@ -1,0 +1,42 @@
+---
+driver:
+  name: default
+  options:
+    managed: false
+    login_cmd_template: "ssh {instance}"
+    ansible_connection_options:
+      ansible_connection: ssh
+
+platforms:
+  - name: opensearch-node
+
+provisioner:
+  name: ansible
+  config_options:
+    defaults:
+      roles_path: ${MOLECULE_PROJECT_DIRECTORY}/..
+      host_key_checking: false
+      interpreter_python: auto_silent
+      vault_password_file: ${MOLECULE_PROJECT_DIRECTORY}/../../.vault_pass
+  inventory:
+    hosts:
+      all:
+        hosts:
+          opensearch-node:
+            ansible_host: 192.168.64.2
+            ansible_user: ubuntu
+            ansible_ssh_private_key_file: ~/.ssh/id_ed25519
+            ansible_become: true
+  playbooks:
+    converge: converge.yml
+    verify: verify.yml
+
+verifier:
+  name: ansible
+
+scenario:
+  test_sequence:
+    - syntax
+    - converge
+    - idempotence
+    - verify
