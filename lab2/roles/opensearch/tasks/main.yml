@@ -1,0 +1,22 @@
+---
+- name: Подготовка системы и установка пакетов
+  ansible.builtin.import_tasks: install.yml
+
+- name: Настройка конфигурации и запуск сервисов
+  ansible.builtin.import_tasks: configure.yml
+
+- name: Проверка работоспособности кластера через API
+  ansible.builtin.import_tasks: verify.yml
+
+- name: Подготовка системы и установка пакетов
+  ansible.builtin.import_tasks: install.yml
+
+- name: Настройка конфигурации и запуск сервисов
+  ansible.builtin.import_tasks: configure.yml
+
+- name: Проверка работоспособности кластера через API
+  ansible.builtin.import_tasks: verify.yml
+
+- name: Настройка безопасности, ролей и шаблона data stream через REST API
+  ansible.builtin.import_tasks: security.yml
+  when: opensearch_security_enabled | bool

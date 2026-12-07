@@ -1,0 +1,148 @@
+---
+- name: Создание composable шаблона индекса для data stream logs
+  ansible.builtin.uri:
+    url: "{{ opensearch_api_base_url }}/_index_template/{{ opensearch_logs_template_name }}"
+    method: PUT
+    user: "{{ opensearch_admin_user }}"
+    password: "{{ opensearch_admin_password }}"
+    force_basic_auth: true
+    validate_certs: false
+    body_format: json
+    body:
+      index_patterns:
+        - "{{ opensearch_logs_data_stream }}"
+        - "{{ opensearch_logs_data_stream }}-*"
+      data_stream: {}
+      priority: 500
+      template:
+        settings:
+          number_of_shards: 1
+          number_of_replicas: 0
+        mappings:
+          properties:
+            "@timestamp":
+              type: date
+            level:
+              type: keyword
+            service:
+              type: keyword
+            message:
+              type: text
+    status_code: [200, 201]
+
+- name: Создание data stream logs (если ещё не существует)
+  ansible.builtin.uri:
+    url: "{{ opensearch_api_base_url }}/_data_stream/{{ opensearch_logs_data_stream }}"
+    method: PUT
+    user: "{{ opensearch_admin_user }}"
+    password: "{{ opensearch_admin_password }}"
+    force_basic_auth: true
+    validate_certs: false
+    status_code: [200, 201, 400]
+  register: create_datastream_result
+  changed_when: create_datastream_result.status in [200, 201]
+  failed_when: >
+    create_datastream_result.status not in [200, 201] and
+    'resource_already_exists_exception' not in (create_datastream_result.json.error.type | default(''))
+
+- name: Создание роли записи logs_writer (только запись в data stream logs)
+  ansible.builtin.uri:
+    url: "{{ opensearch_api_base_url }}/_plugins/_security/api/roles/logs_writer"
+    method: PUT
+    user: "{{ opensearch_admin_user }}"
+    password: "{{ opensearch_admin_password }}"
+    force_basic_auth: true
+    validate_certs: false
+    body_format: json
+    body:
+      description: "Write-only access to logs data stream"
+      cluster_permissions:
+        - "indices:data/write/bulk"
+      index_permissions:
+        - index_patterns:
+            - "{{ opensearch_logs_data_stream }}"
+            - "{{ opensearch_logs_data_stream }}-*"
+            - ".ds-{{ opensearch_logs_data_stream }}-*"
+          allowed_actions:
+            - "indices:data/write/bulk*"
+            - "indices:data/write/index*"
+            - "indices:admin/auto_create"
+    status_code: [200, 201]
+
+
+- name: Создание роли чтения logs_reader (только чтение индексов logs*)
+  ansible.builtin.uri:
+    url: "{{ opensearch_api_base_url }}/_plugins/_security/api/roles/logs_reader"
+    method: PUT
+    user: "{{ opensearch_admin_user }}"
+    password: "{{ opensearch_admin_password }}"
+    force_basic_auth: true
+    validate_certs: false
+    body_format: json
+    body:
+      description: "Read-only access to logs* indices"
+      cluster_permissions: []
+      index_permissions:
+        - index_patterns:
+            - "{{ opensearch_logs_data_stream }}"
+            - "{{ opensearch_logs_data_stream }}*"
+            - ".ds-{{ opensearch_logs_data_stream }}-*"
+          allowed_actions:
+            - "indices:data/read/*"
+            - "indices:admin/get"
+            - "indices:admin/mappings/get"
+            - "indices:monitor/*"
+    status_code: [200, 201]
+
+- name: Создание роли администратора кластера cluster_admin_custom (без доступа к данным индексов)
+  ansible.builtin.uri:
+    url: "{{ opensearch_api_base_url }}/_plugins/_security/api/roles/cluster_admin_custom"
+    method: PUT
+    user: "{{ opensearch_admin_user }}"
+    password: "{{ opensearch_admin_password }}"
+    force_basic_auth: true
+    validate_certs: false
+    body_format: json
+    body:
+      description: "Cluster info and settings admin without index data access"
+      cluster_permissions:
+        - "cluster:monitor/*"
+        - "cluster:admin/settings/*"
+      index_permissions: []
+    status_code: [200, 201]
+
+- name: Создание внутренних пользователей через Security REST API
+  ansible.builtin.uri:
+    url: "{{ opensearch_api_base_url }}/_plugins/_security/api/internalusers/{{ item.value.username }}"
+    method: PUT
+    user: "{{ opensearch_admin_user }}"
+    password: "{{ opensearch_admin_password }}"
+    force_basic_auth: true
+    validate_certs: false
+    body_format: json
+    body:
+      password: "{{ item.value.password }}"
+      description: "Managed by Ansible role opensearch ({{ item.key }})"
+    status_code: [200, 201]
+  loop: "{{ opensearch_security_users | dict2items }}"
+  loop_control:
+    label: "{{ item.value.username }}"
+  no_log: true
+
+- name: Сопоставление пользователей и ролей (role mapping) через Security REST API
+  ansible.builtin.uri:
+    url: "{{ opensearch_api_base_url }}/_plugins/_security/api/rolesmapping/{{ item.value.role }}"
+    method: PUT
+    user: "{{ opensearch_admin_user }}"
+    password: "{{ opensearch_admin_password }}"
+    force_basic_auth: true
+    validate_certs: false
+    body_format: json
+    body:
+      description: "Role mapping for {{ item.value.role }}"
+      users:
+        - "{{ item.value.username }}"
+    status_code: [200, 201]
+  loop: "{{ opensearch_security_users | dict2items }}"
+  loop_control:
+    label: "{{ item.value.role }} -> {{ item.value.username }}"

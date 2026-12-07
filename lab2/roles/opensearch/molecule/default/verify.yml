@@ -1,0 +1,295 @@
+---
+- name: Verify — автоматическое тестирование OpenSearch и ролевой модели безопасности
+  hosts: all
+  become: true
+  vars_files:
+    - ../../../../group_vars/all/vault.yml
+  vars:
+    os_url: "https://127.0.0.1:9200"
+    admin_user: "admin"
+    admin_pass: "{{ vault_opensearch_admin_password }}"
+    writer_user: "logs_writer_user"
+    writer_pass: "{{ vault_logs_writer_password }}"
+    reader_user: "logs_reader_user"
+    reader_pass: "{{ vault_logs_reader_password }}"
+    cadmin_user: "cluster_admin_user"
+    cadmin_pass: "{{ vault_cluster_admin_password }}"
+    test_marker: "molecule-verify-doc-2026"
+
+  tasks:
+    # =========================================================================
+    # ТЕСТОВЫЙ СЦЕНАРИЙ 0: Комплексная проверка OpenSearch после установки
+    # =========================================================================
+    - name: "[Сценарий 0.1] Сбор фактов о системных службах"
+      ansible.builtin.service_facts:
+
+    - name: "[Сценарий 0.1] Проверка, что службы opensearch и opensearch-dashboards активны"
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.services['opensearch.service'].state == 'running'
+          - ansible_facts.services['opensearch.service'].status == 'enabled'
+          - ansible_facts.services['opensearch-dashboards.service'].state == 'running'
+          - ansible_facts.services['opensearch-dashboards.service'].status == 'enabled'
+        fail_msg: "Одна из служб OpenSearch не запущена или не добавлена в автозапуск"
+
+    - name: "[Сценарий 0.2] Проверка состояния кластера и количества узлов"
+      ansible.builtin.uri:
+        url: "{{ os_url }}/_cluster/health"
+        method: GET
+        user: "{{ admin_user }}"
+        password: "{{ admin_pass }}"
+        force_basic_auth: true
+        validate_certs: false
+        status_code: 200
+      register: s0_health
+
+    - name: "[Сценарий 0.2] Валидация статуса кластера (green/yellow, 1 узел)"
+      ansible.builtin.assert:
+        that:
+          - s0_health.json.status in ['green', 'yellow']
+          - s0_health.json.number_of_nodes == 1
+          - s0_health.json.unassigned_shards == 0
+        fail_msg: "Состояние кластера некорректно: {{ s0_health.json }}"
+
+    - name: "[Сценарий 0.3] Проверка версии OpenSearch и готовности Security plugin"
+      ansible.builtin.uri:
+        url: "{{ os_url }}/"
+        method: GET
+        user: "{{ admin_user }}"
+        password: "{{ admin_pass }}"
+        force_basic_auth: true
+        validate_certs: false
+        status_code: 200
+      register: s0_root
+
+    - name: "[Сценарий 0.3] Проверка health-статуса плагина безопасности"
+      ansible.builtin.uri:
+        url: "{{ os_url }}/_plugins/_security/health"
+        method: GET
+        validate_certs: false
+        status_code: 200
+      register: s0_sec_health
+
+    - name: "[Сценарий 0.4] Проверка наличия шаблона logs_template и data stream logs"
+      ansible.builtin.uri:
+        url: "{{ item }}"
+        method: GET
+        user: "{{ admin_user }}"
+        password: "{{ admin_pass }}"
+        force_basic_auth: true
+        validate_certs: false
+        status_code: 200
+      loop:
+        - "{{ os_url }}/_index_template/logs_template"
+        - "{{ os_url }}/_data_stream/logs"
+
+    - name: "[Сценарий 0] Утверждение базовой работоспособности OpenSearch 3.8.0"
+      ansible.builtin.assert:
+        that:
+          - s0_root.json.version.number == '3.8.0'
+          - s0_sec_health.json.status == 'UP'
+
+    # =========================================================================
+    # ТЕСТОВЫЙ СЦЕНАРИЙ 1: Пользователь с ролью записи (logs_writer_user)
+    # =========================================================================
+    - name: "[Сценарий 1.1] Запись документа в data stream logs от имени logs_writer_user"
+      ansible.builtin.uri:
+        url: "{{ os_url }}/logs/_doc?refresh=wait_for"
+        method: POST
+        user: "{{ writer_user }}"
+        password: "{{ writer_pass }}"
+        force_basic_auth: true
+        validate_certs: false
+        body_format: json
+        body:
+          "@timestamp": "2026-12-06T15:00:00Z"
+          level: "INFO"
+          service: "auth-gateway"
+          message: "Test log record {{ test_marker }}"
+        status_code: 201
+      register: s1_write
+
+    - name: "[Сценарий 1.1] Проверка успешного создания документа"
+      ansible.builtin.assert:
+        that:
+          - s1_write.status == 201
+          - s1_write.json.result == 'created'
+
+    - name: "[Сценарий 1.2] Попытка выполнить поисковый запрос под logs_writer_user (ожидается 403)"
+      ansible.builtin.uri:
+        url: "{{ os_url }}/logs/_search"
+        method: GET
+        user: "{{ writer_user }}"
+        password: "{{ writer_pass }}"
+        force_basic_auth: true
+        validate_certs: false
+        status_code: 403
+      register: s1_search_denied
+
+    - name: "[Сценарий 1.2] Подтверждение запрета чтения для роли записи"
+      ansible.builtin.assert:
+        that:
+          - s1_search_denied.status == 403
+
+    # =========================================================================
+    # ТЕСТОВЫЙ СЦЕНАРИЙ 2: Пользователь с ролью чтения (logs_reader_user)
+    # =========================================================================
+    - name: "[Сценарий 2.1] Поиск в logs* от имени logs_reader_user и получение документа из Сценария 1"
+      ansible.builtin.uri:
+        url: "{{ os_url }}/logs*/_search"
+        method: POST
+        user: "{{ reader_user }}"
+        password: "{{ reader_pass }}"
+        force_basic_auth: true
+        validate_certs: false
+        body_format: json
+        body:
+          query:
+            match:
+              message: "{{ test_marker }}"
+        status_code: 200
+      register: s2_search
+
+    - name: "[Сценарий 2.1] Проверка, что документ из Сценария 1 найден"
+      ansible.builtin.assert:
+        that:
+          - s2_search.status == 200
+          - s2_search.json.hits.total.value >= 1
+
+    - name: "[Сценарий 2.2] Попытка записи данных в индекс от имени logs_reader_user (ожидается 403)"
+      ansible.builtin.uri:
+        url: "{{ os_url }}/logs/_doc"
+        method: POST
+        user: "{{ reader_user }}"
+        password: "{{ reader_pass }}"
+        force_basic_auth: true
+        validate_certs: false
+        body_format: json
+        body:
+          "@timestamp": "2026-12-06T15:05:00Z"
+          message: "Unauthorized write attempt"
+        status_code: 403
+      register: s2_write_denied
+
+    - name: "[Сценарий 2.2] Попытка удалить индекс logs от имени logs_reader_user (ожидается 403)"
+      ansible.builtin.uri:
+        url: "{{ os_url }}/logs"
+        method: DELETE
+        user: "{{ reader_user }}"
+        password: "{{ reader_pass }}"
+        force_basic_auth: true
+        validate_certs: false
+        status_code: 403
+      register: s2_delete_denied
+
+    - name: "[Сценарий 2.3] Подготовка контрольного индекса other_audit_index от имени admin"
+      ansible.builtin.uri:
+        url: "{{ os_url }}/other_audit_index/_doc/1?refresh=wait_for"
+        method: PUT
+        user: "{{ admin_user }}"
+        password: "{{ admin_pass }}"
+        force_basic_auth: true
+        validate_certs: false
+        body_format: json
+        body:
+          secret: "restricted data outside logs*"
+        status_code: [200, 201]
+
+    - name: "[Сценарий 2.3] Попытка прочитать индекс other_audit_index от имени logs_reader_user (ожидается 403)"
+      ansible.builtin.uri:
+        url: "{{ os_url }}/other_audit_index/_search"
+        method: GET
+        user: "{{ reader_user }}"
+        password: "{{ reader_pass }}"
+        force_basic_auth: true
+        validate_certs: false
+        status_code: 403
+      register: s2_other_index_denied
+
+    - name: "[Сценарий 2.3] Очистка контрольного индекса other_audit_index"
+      ansible.builtin.uri:
+        url: "{{ os_url }}/other_audit_index"
+        method: DELETE
+        user: "{{ admin_user }}"
+        password: "{{ admin_pass }}"
+        force_basic_auth: true
+        validate_certs: false
+        status_code: [200, 404]
+
+    - name: "[Сценарий 2] Подтверждение всех ограничений для роли чтения"
+      ansible.builtin.assert:
+        that:
+          - s2_write_denied.status == 403
+          - s2_delete_denied.status == 403
+          - s2_other_index_denied.status == 403
+
+    # =========================================================================
+    # ТЕСТОВЫЙ СЦЕНАРИЙ 3: Администратор кластера (cluster_admin_user)
+    # =========================================================================
+    - name: "[Сценарий 3.1] Получение настроек кластера от имени cluster_admin_user"
+      ansible.builtin.uri:
+        url: "{{ os_url }}/_cluster/settings?include_defaults=true"
+        method: GET
+        user: "{{ cadmin_user }}"
+        password: "{{ cadmin_pass }}"
+        force_basic_auth: true
+        validate_certs: false
+        status_code: 200
+      register: s3_settings
+
+    - name: "[Сценарий 3.2] Получение состояния кластера от имени cluster_admin_user"
+      ansible.builtin.uri:
+        url: "{{ os_url }}/_cluster/health"
+        method: GET
+        user: "{{ cadmin_user }}"
+        password: "{{ cadmin_pass }}"
+        force_basic_auth: true
+        validate_certs: false
+        status_code: 200
+      register: s3_health
+
+    - name: "[Сценарий 3.3] Проверка версии OpenSearch от имени cluster_admin_user"
+      ansible.builtin.uri:
+        url: "{{ os_url }}/"
+        method: GET
+        user: "{{ cadmin_user }}"
+        password: "{{ cadmin_pass }}"
+        force_basic_auth: true
+        validate_certs: false
+        status_code: 200
+      register: s3_version
+
+    - name: "[Сценарий 3.4] Попытка прочитать данные из logs* от имени cluster_admin_user (ожидается 403)"
+      ansible.builtin.uri:
+        url: "{{ os_url }}/logs*/_search"
+        method: GET
+        user: "{{ cadmin_user }}"
+        password: "{{ cadmin_pass }}"
+        force_basic_auth: true
+        validate_certs: false
+        status_code: 403
+      register: s3_read_denied
+
+    - name: "[Сценарий 3.4] Попытка записать данные в logs* от имени cluster_admin_user (ожидается 403)"
+      ansible.builtin.uri:
+        url: "{{ os_url }}/logs/_doc"
+        method: POST
+        user: "{{ cadmin_user }}"
+        password: "{{ cadmin_pass }}"
+        force_basic_auth: true
+        validate_certs: false
+        body_format: json
+        body:
+          "@timestamp": "2026-12-06T15:10:00Z"
+          message: "Cluster admin should not write index data"
+        status_code: 403
+      register: s3_write_denied
+
+    - name: "[Сценарий 3] Подтверждение прав администратора кластера и запрета доступа к данным индексов"
+      ansible.builtin.assert:
+        that:
+          - s3_settings.status == 200
+          - s3_health.status == 200
+          - s3_version.json.version.number == '3.8.0'
+          - s3_read_denied.status == 403
+          - s3_write_denied.status == 403

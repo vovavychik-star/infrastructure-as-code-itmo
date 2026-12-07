@@ -1,0 +1,111 @@
+---
+- name: Копирование лимитов ресурсов (limits.d) для пользователя opensearch
+  ansible.builtin.copy:
+    src: opensearch-limits.conf
+    dest: /etc/security/limits.d/opensearch.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart opensearch
+
+- name: Создание директорий данных и логов OpenSearch
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: opensearch
+    group: opensearch
+    mode: "0750"
+  loop:
+    - "{{ opensearch_data_dir }}"
+    - "{{ opensearch_logs_dir }}"
+
+- name: Инициализация демо-сертификатов и конфигурации Security plugin
+  ansible.builtin.shell: >
+    OPENSEARCH_PATH_CONF=/etc/opensearch
+    OPENSEARCH_INITIAL_ADMIN_PASSWORD='{{ opensearch_admin_password }}'
+    /usr/share/opensearch/plugins/opensearch-security/tools/install_demo_configuration.sh -y -i -s
+  args:
+    creates: /etc/opensearch/root-ca.pem
+  register: init_demo_config
+  when: opensearch_security_enabled | bool
+  notify: Restart opensearch
+
+- name: Установка корректных прав доступа на TLS-сертификаты OpenSearch
+  ansible.builtin.file:
+    path: "/etc/opensearch/{{ item }}"
+    owner: opensearch
+    group: opensearch
+    mode: "0640"
+  loop:
+    - root-ca.pem
+    - esnode.pem
+    - esnode-key.pem
+    - kirk.pem
+    - kirk-key.pem
+  when: opensearch_security_enabled | bool
+
+- name: Генерация bcrypt-хэша пароля администратора OpenSearch
+  ansible.builtin.command: >
+    /usr/share/opensearch/plugins/opensearch-security/tools/hash.sh -p '{{ opensearch_admin_password }}'
+  environment:
+    JAVA_HOME: /usr/share/opensearch/jdk
+  register: admin_password_hash
+  changed_when: false
+  no_log: true
+  when:
+    - opensearch_security_enabled | bool
+    - init_demo_config.changed | default(false)
+
+- name: Обновление хэша пароля admin в internal_users.yml
+  ansible.builtin.replace:
+    path: /etc/opensearch/opensearch-security/internal_users.yml
+    regexp: '(?m)^admin:\n\s+hash:\s+"[^"]+"'
+    replace: "admin:\n  hash: \"{{ admin_password_hash.stdout_lines[-1] | trim }}\""
+  when:
+    - opensearch_security_enabled | bool
+    - init_demo_config.changed | default(false)
+  notify: Restart opensearch
+
+- name: Генерация основного конфигурационного файла opensearch.yml
+  ansible.builtin.template:
+    src: opensearch.yml.j2
+    dest: /etc/opensearch/opensearch.yml
+    owner: opensearch
+    group: opensearch
+    mode: "0640"
+  notify: Restart opensearch
+
+- name: Настройка параметров памяти JVM (jvm.options.d)
+  ansible.builtin.template:
+    src: jvm.options.j2
+    dest: /etc/opensearch/jvm.options.d/heap.options
+    owner: opensearch
+    group: opensearch
+    mode: "0640"
+  notify: Restart opensearch
+
+- name: Генерация конфигурации opensearch_dashboards.yml
+  ansible.builtin.template:
+    src: opensearch_dashboards.yml.j2
+    dest: /etc/opensearch-dashboards/opensearch_dashboards.yml
+    owner: opensearch-dashboards
+    group: opensearch-dashboards
+    mode: "0640"
+  notify: Restart opensearch-dashboards
+
+- name: Принудительный вызов отложенных handlers перед проверкой здоровья
+  ansible.builtin.meta: flush_handlers
+
+- name: Включение автозапуска и запуск службы opensearch
+  ansible.builtin.systemd:
+    name: opensearch
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: Включение автозапуска и запуск службы opensearch-dashboards
+  ansible.builtin.systemd:
+    name: opensearch-dashboards
+    enabled: true
+    state: started
+    daemon_reload: true
