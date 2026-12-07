@@ -1,0 +1,17 @@
+---
+- name: Ожидание готовности кластера OpenSearch через REST API
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ opensearch_http_port }}/_cluster/health"
+    method: GET
+    return_content: true
+    status_code: 200
+  register: opensearch_health
+  until: >
+    opensearch_health.status == 200 and
+    (opensearch_health.json.status in ['green', 'yellow'])
+  retries: "{{ opensearch_healthcheck_retries }}"
+  delay: "{{ opensearch_healthcheck_delay }}"
+
+- name: Вывод результата проверки состояния кластера
+  ansible.builtin.debug:
+    var: opensearch_health.json

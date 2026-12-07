@@ -1,0 +1,14 @@
+cluster.name: {{ opensearch_cluster_name }}
+node.name: {{ opensearch_node_name }}
+path.data: {{ opensearch_data_dir }}
+path.logs: {{ opensearch_logs_dir }}
+
+network.host: {{ opensearch_network_host }}
+http.port: {{ opensearch_http_port }}
+transport.port: {{ opensearch_transport_port }}
+
+discovery.type: single-node
+
+{% if not opensearch_security_enabled %}
+plugins.security.disabled: true
+{% endif %}

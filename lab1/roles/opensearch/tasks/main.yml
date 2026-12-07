@@ -1,0 +1,9 @@
+---
+- name: Подготовка системы и установка пакетов
+  ansible.builtin.import_tasks: install.yml
+
+- name: Настройка конфигурации и запуск сервисов
+  ansible.builtin.import_tasks: configure.yml
+
+- name: Проверка работоспособности кластера через API
+  ansible.builtin.import_tasks: verify.yml

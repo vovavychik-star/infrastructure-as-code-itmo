@@ -1,0 +1,22 @@
+---
+opensearch_version: "3.8.0"
+
+opensearch_cluster_name: "single-node-cluster"
+opensearch_node_name: "node-1"
+opensearch_network_host: "0.0.0.0"
+opensearch_http_port: 9200
+opensearch_transport_port: 9300
+
+opensearch_heap_size: "1g"
+
+opensearch_data_dir: "/var/lib/opensearch"
+opensearch_logs_dir: "/var/log/opensearch"
+
+opensearch_security_enabled: false
+
+opensearch_dashboards_host: "0.0.0.0"
+opensearch_dashboards_port: 5601
+opensearch_dashboards_opensearch_url: "http://localhost:{{ opensearch_http_port }}"
+
+opensearch_healthcheck_retries: 20
+opensearch_healthcheck_delay: 5
